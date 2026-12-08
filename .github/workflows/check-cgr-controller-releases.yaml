@@ -4,11 +4,13 @@
 #
 # Only the highest tag matching `TAG_PATTERN` is dispatched on each run. With
 # `sort -V` a revision sorts above its bare release (`v1.15.19-r0` >
-# `v1.15.19`), so bare tags are not mirrored: pin a revision tag in the chart.
-# `.github/scripts/mirror-image.sh` treats destination tags as immutable and
-# exits early when the tag already exists, so re-dispatching it is a cheap
-# no-op and a failed mirror is retried on the next run, as long as no newer
-# tag has been published in between.
+# `v1.15.19`), so bare tags are not mirrored. Tags move with every
+# rebuild: pin the chart to a revision tag and its digest.
+# `.github/scripts/mirror-image.sh` exits early when the destination already
+# holds the source digest, so re-dispatching the same tag is a cheap no-op,
+# while a rebuild Chainguard pushed under that tag is copied over it. A failed
+# mirror is retried on the next run, as long as no newer tag has been published
+# in between.
 
 name: "Check cgr ingress-nginx-controller releases"
 
