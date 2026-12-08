@@ -19,11 +19,16 @@ concurrency:
 
 env:
   SOURCE_IMAGE: "cgr.dev/adidas.com/ingress-nginx-controller"
+  # Issue that gets a comment whenever a tag is mirrored, a digest mismatch is
+  # found or a mirror job fails.
+  LOG_ISSUE: "1071"
 
 jobs:
   mirror-acr:
     name: "Mirror to Azure registry"
     runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.mirror.outputs.result }}
     permissions:
       contents: read
       id-token: write # required for keyless auth to cgr.dev via Chainguard OIDC
@@ -74,6 +79,7 @@ jobs:
             --password-stdin <<<"${REGISTRY_PASSWORD}"
 
       - name: Mirror image
+        id: mirror
         env:
           TAG: ${{ inputs.tag }}
           DEST_IMAGE: "gsociprivate.azurecr.io/giantswarm/ingress-nginx-controller-cgr"
@@ -82,6 +88,8 @@ jobs:
   mirror-aliyun:
     name: "Mirror to Aliyun registry"
     runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.mirror.outputs.result }}
     permissions:
       contents: read
       id-token: write # required for keyless auth to cgr.dev via Chainguard OIDC
@@ -142,7 +150,54 @@ jobs:
           identity: ${{ secrets.CHAINGUARD_IDENTITY }}
 
       - name: Mirror image
+        id: mirror
         env:
           TAG: ${{ inputs.tag }}
           DEST_IMAGE: "giantswarm-registry.cn-shanghai.cr.aliyuncs.com/giantswarm/ingress-nginx-controller-cgr"
         run: ./.github/scripts/mirror-image.sh
+
+  notify:
+    name: "Comment on mirror log issue"
+    needs: [mirror-acr, mirror-aliyun]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Comment on mirror log issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ACR_JOB: ${{ needs.mirror-acr.result }}
+          ACR_RESULT: ${{ needs.mirror-acr.outputs.result }}
+          ALIYUN_JOB: ${{ needs.mirror-aliyun.result }}
+          ALIYUN_RESULT: ${{ needs.mirror-aliyun.outputs.result }}
+        run: |
+          set -euo pipefail
+
+          # Prints the line for one registry, or nothing when the tag was
+          # already there.
+          line() {
+            local name="$1" job="$2" result="$3"
+            if [ "${job}" != "success" ]; then
+              echo "- ❌ ${name}: job ${job}"
+            elif [ "${result}" = "copied" ]; then
+              echo "- ✅ ${name}: mirrored"
+            elif [ "${result}" = "mismatch" ]; then
+              echo "- ⚠️ ${name}: tag exists with a different digest, not overwritten"
+            fi
+          }
+
+          lines="$(
+            line "gsociprivate.azurecr.io" "${ACR_JOB}" "${ACR_RESULT}"
+            line "Aliyun" "${ALIYUN_JOB}" "${ALIYUN_RESULT}"
+          )"
+
+          if [ -z "${lines}" ]; then
+            echo "\`${TAG}\` already mirrored everywhere, nothing to report."
+            exit 0
+          fi
+
+          gh issue comment "${LOG_ISSUE}" --body "$(printf '**`%s`**\n\n%s\n\n[Run](%s)\n' "${TAG}" "${lines}" "${RUN_URL}")"
