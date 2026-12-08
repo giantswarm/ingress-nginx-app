@@ -1,30 +1,24 @@
 # Watches the Chainguard registry for ingress-nginx-controller tags and hands
-# each one to the "Mirror cgr ingress-nginx-controller" workflow, which copies
-# the image into the Giant Swarm private registries.
+# the newest one to the "Mirror cgr ingress-nginx-controller" workflow, which
+# copies the image into the Giant Swarm private registries.
 #
-# Every tag matching `TAG_PATTERN` at or above `MIN_TAG` is dispatched on each
-# run, newest first - there is no bookkeeping of what was mirrored before. That
-# is safe because `.github/scripts/mirror-image.sh` treats destination tags as
-# immutable and exits early when the tag already exists, so re-dispatching an
-# already-mirrored tag is a cheap no-op and a previously failed mirror is
-# retried automatically on the next run.
-#
-# Note that bare release tags move at the source - `v1.15.10` is currently the
-# same digest as `v1.15.10-r5` and follows every rebuild - while the destination
-# is immutable. A bare tag is therefore pinned to whichever revision it pointed
-# at when it was first mirrored, and later rebuilds are reported as a digest
-# mismatch instead of being overwritten. Pin a revision tag in the chart to get
-# an exact image.
+# Only the highest tag matching `TAG_PATTERN` is dispatched on each run. With
+# `sort -V` a revision sorts above its bare release (`v1.15.19-r0` >
+# `v1.15.19`), so bare tags are not mirrored: pin a revision tag in the chart.
+# `.github/scripts/mirror-image.sh` treats destination tags as immutable and
+# exits early when the tag already exists, so re-dispatching it is a cheap
+# no-op and a failed mirror is retried on the next run, as long as no newer
+# tag has been published in between.
 
 name: "Check cgr ingress-nginx-controller releases"
 
 on:
   schedule:
-    - cron: "17 */2 * * *"
+    - cron: "17 */8 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Only list the tags that would be mirrored, do not dispatch"
+        description: "Only show the tag that would be mirrored, do not dispatch"
         required: false
         default: false
         type: boolean
@@ -44,15 +38,15 @@ env:
   # alongside them (`-slim`, `-dev`, `-nginx.1.27`, ...) are deliberately left
   # out.
   TAG_PATTERN: '^v1\.15\.[0-9]+(-r[0-9]+)?$'
-  # Oldest tag to mirror. Anything below this is skipped, comparison is
-  # inclusive.
+  # Lower bound for discovery, comparison is inclusive. Only the newest tag is
+  # mirrored, so this only makes a broken discovery fail loudly.
   MIN_TAG: "v1.15.10-r5"
   # Workflow that performs the actual mirroring.
   MIRROR_WORKFLOW: "mirror-cgr-controller-image.yaml"
 
 jobs:
   dispatch:
-    name: "Dispatch mirror runs"
+    name: "Dispatch mirror run"
     runs-on: ubuntu-latest
     permissions:
       actions: write # required to dispatch the mirror workflow
@@ -95,7 +89,7 @@ jobs:
             else
               echo "Skipping ${tag}: older than ${MIN_TAG}" >&2
             fi
-          done <<< "${candidates}" | sort -Vr)"
+          done <<< "${candidates}" | sort -Vr | head -n1)"
 
           # MIN_TAG itself is published, so an empty result means discovery
           # broke rather than that there is nothing to do.
@@ -104,7 +98,7 @@ jobs:
             exit 1
           fi
 
-          echo "Found tags (newest first):"
+          echo "Newest tag:"
           echo "${tags}"
 
           {
@@ -113,7 +107,7 @@ jobs:
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Dispatch mirror workflow per tag
+      - name: Dispatch mirror workflow
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -123,13 +117,11 @@ jobs:
           set -euo pipefail
 
           if [ "${DRY_RUN}" = "true" ]; then
-            echo "### Dry run - no mirror runs dispatched" >> "${GITHUB_STEP_SUMMARY}"
+            echo "### Dry run - no mirror run dispatched" >> "${GITHUB_STEP_SUMMARY}"
           else
-            echo "### Dispatched mirror runs" >> "${GITHUB_STEP_SUMMARY}"
+            echo "### Dispatched mirror run" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
-          # Newest tag first, so it wins the race for a runner when the batch
-          # queues behind other jobs.
           while read -r tag; do
             [ -n "${tag}" ] || continue
 
