@@ -19,8 +19,8 @@ concurrency:
 
 env:
   SOURCE_IMAGE: "cgr.dev/adidas.com/ingress-nginx-controller"
-  # Issue that gets a comment whenever a tag is mirrored, a digest mismatch is
-  # found or a mirror job fails.
+  # Issue that gets a comment whenever a tag is mirrored or moved to a new
+  # build, or a mirror job fails.
   LOG_ISSUE: "1071"
 
 jobs:
@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.mirror.outputs.result }}
+      digest: ${{ steps.mirror.outputs.digest }}
+      previous_digest: ${{ steps.mirror.outputs.previous_digest }}
     permissions:
       contents: read
       id-token: write # required for keyless auth to cgr.dev via Chainguard OIDC
@@ -90,6 +92,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.mirror.outputs.result }}
+      digest: ${{ steps.mirror.outputs.digest }}
+      previous_digest: ${{ steps.mirror.outputs.previous_digest }}
     permissions:
       contents: read
       id-token: write # required for keyless auth to cgr.dev via Chainguard OIDC
@@ -172,27 +176,30 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ACR_JOB: ${{ needs.mirror-acr.result }}
           ACR_RESULT: ${{ needs.mirror-acr.outputs.result }}
+          ACR_PREVIOUS: ${{ needs.mirror-acr.outputs.previous_digest }}
           ALIYUN_JOB: ${{ needs.mirror-aliyun.result }}
           ALIYUN_RESULT: ${{ needs.mirror-aliyun.outputs.result }}
+          ALIYUN_PREVIOUS: ${{ needs.mirror-aliyun.outputs.previous_digest }}
+          DIGEST: ${{ needs.mirror-acr.outputs.digest || needs.mirror-aliyun.outputs.digest }}
         run: |
           set -euo pipefail
 
           # Prints the line for one registry, or nothing when the tag was
           # already there.
           line() {
-            local name="$1" job="$2" result="$3"
+            local name="$1" job="$2" result="$3" previous="$4"
             if [ "${job}" != "success" ]; then
               echo "- ❌ ${name}: job ${job}"
             elif [ "${result}" = "copied" ]; then
               echo "- ✅ ${name}: mirrored"
-            elif [ "${result}" = "mismatch" ]; then
-              echo "- ⚠️ ${name}: tag exists with a different digest, not overwritten"
+            elif [ "${result}" = "updated" ]; then
+              echo "- 🔄 ${name}: updated, was \`${previous}\`"
             fi
           }
 
           lines="$(
-            line "gsociprivate.azurecr.io" "${ACR_JOB}" "${ACR_RESULT}"
-            line "Aliyun" "${ALIYUN_JOB}" "${ALIYUN_RESULT}"
+            line "gsociprivate.azurecr.io" "${ACR_JOB}" "${ACR_RESULT}" "${ACR_PREVIOUS}"
+            line "Aliyun" "${ALIYUN_JOB}" "${ALIYUN_RESULT}" "${ALIYUN_PREVIOUS}"
           )"
 
           if [ -z "${lines}" ]; then
@@ -200,4 +207,10 @@ jobs:
             exit 0
           fi
 
-          gh issue comment "${LOG_ISSUE}" --body "$(printf '**`%s`**\n\n%s\n\n[Run](%s)\n' "${TAG}" "${lines}" "${RUN_URL}")"
+          if [ -n "${DIGEST}" ]; then
+            header="$(printf '**`%s`** @ `%s`' "${TAG}" "${DIGEST}")"
+          else
+            header="$(printf '**`%s`**' "${TAG}")"
+          fi
+
+          gh issue comment "${LOG_ISSUE}" --body "$(printf '%s\n\n%s\n\n[Run](%s)\n' "${header}" "${lines}" "${RUN_URL}")"
