@@ -16,7 +16,7 @@ name: "Check cgr ingress-nginx-controller releases"
 
 on:
   schedule:
-    - cron: "17 */8 * * *"
+    - cron: "0 8 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
