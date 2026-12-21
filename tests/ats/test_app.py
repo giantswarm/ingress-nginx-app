@@ -1,6 +1,5 @@
 from pytest import mark, FixtureRequest
 from pytest_helm_charts.clusters import Cluster
-from pytest_helm_charts.giantswarm_app_platform.app import wait_for_apps_to_run
 from pytest_helm_charts.k8s.deployment import wait_for_deployments_to_run
 from requests import get
 
@@ -10,8 +9,6 @@ from requests import get
 def test_ingress_nginx(kube_cluster: Cluster) -> None:
     assert kube_cluster.kube_client is not None
 
-    # Wait for ingress-nginx app to run.
-    wait_for_apps_to_run(kube_cluster.kube_client, [ "ingress-nginx" ], "ingress-nginx", 60)
 
     # Wait for ingress-nginx-controller deployment to run.
     wait_for_deployments_to_run(kube_cluster.kube_client, [ "ingress-nginx-controller" ], "ingress-nginx", 60)

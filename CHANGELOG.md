@@ -9,6 +9,7 @@ and this project's packages adheres to [Semantic Versioning](http://semver.org/s
 
 ### Changed
 
+- Update architect to v10.21.0 and move the ATS tests from `pipenv` to `uv` (`tests/ats/pyproject.toml` and `uv.lock`), as app-test-suite 1.x needs them. The tests no longer wait for an App CR, as app-test-suite 1.x installs the chart as a plain Helm release.
 - Update architect to v10.16.4, which pushes the chart to the git catalogs with the architect GitHub App instead of the `catalogbot` account (giantswarm/ingress-nginx-app#1038)
 
 ### Removed
